@@ -8,6 +8,7 @@
 
 #define NUM_AUDIO_BUF 16
 #define BUFFER_SIZE 4096
+#define BYTES_PER_FRAME 4
 #define SILENT_SIZE 4096
 #define FAKE_SIZE  0
 #define ALLOW_DELAY 8
@@ -37,7 +38,7 @@ struct audio {
 	int loc[NUM_AUDIO_BUF];
 	RecycleChainMgr rcm;
 	_Atomic int32_t fail_num;
-    _Atomic int32_t in_use;
+    _Atomic int32_t queued_frames;
 	_Atomic unsigned int silence_inqueue;
 	_Atomic unsigned int silence_outqueue;
 	os_unfair_lock clear_lock;
@@ -62,13 +63,9 @@ static void audio_queue_callback(void *opaque, AudioQueueRef queue, AudioQueueBu
     if (ctx == NULL)
         return;
     
-	if (ctx->in_use > 0)
+    if (buffer != ctx->silence_buf)
 	{
-        ctx->in_use -= buffer_size_load(buffer);
-	}
-	
-    if(buffer != ctx->silence_buf)
-	{
+		ctx->queued_frames -= buffer_size_load(buffer) / BYTES_PER_FRAME;
 		buffer_size_store(buffer, FAKE_SIZE);
 		lastbuf = *((int *)(buffer->mUserData));	
 	}
@@ -141,14 +138,14 @@ static void audio_queue_callback(void *opaque, AudioQueueRef queue, AudioQueueBu
 	//	AudioQueueEnqueueBuffer(ctx->q, silence_buf, 0, NULL);
 	//	/*AudioQueueStop(ctx->q, true);
 	//	isStart = false;
-	//	ctx->in_use = 0;*/
+	//	ctx->queued_frames = 0;*/
 	//}
 	
 	/*if(ctx->rcm.last_to_queue->curt == &buffer && ctx->rcm.last_to_queue->next == ctx->rcm.first) // && (*ctx->rcm.first->curt)->mAudioDataByteSize == FAKE_SIZE)
 	{
 		AudioQueueStop(ctx->q, true);
 		isStart = false;
-		ctx->in_use = 0;
+		ctx->queued_frames = 0;
 	}*/
 	
 	
@@ -156,26 +153,29 @@ static void audio_queue_callback(void *opaque, AudioQueueRef queue, AudioQueueBu
 	
     
 	
-    /*if (ctx->in_use == 0)
+    /*if (ctx->queued_frames == 0)
         AudioQueueStop(ctx->q, true);*/
 }
 
 void audio_init(struct audio **ctx_out)
 {
-    struct audio *ctx = *ctx_out = calloc(1, sizeof(struct audio));
+    if (!ctx_out) return;
+    *ctx_out = NULL;
+    struct audio *ctx = calloc(1, sizeof(*ctx));
+    if (!ctx) return;
     RecycleChain *rcTraverse = NULL;
-    AudioStreamBasicDescription format;
+    AudioStreamBasicDescription format = {0};
     format.mSampleRate = 48000;
     format.mFormatID = kAudioFormatLinearPCM;
     format.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
     format.mFramesPerPacket = 1;
     format.mChannelsPerFrame = 2;
     format.mBitsPerChannel = 16;
-    format.mBytesPerPacket = 4;
-    format.mBytesPerFrame = 4;
+    format.mBytesPerPacket = BYTES_PER_FRAME;
+    format.mBytesPerFrame = BYTES_PER_FRAME;
     
-    // Create and audio playback queue
-    AudioQueueNewOutput(&format, audio_queue_callback, (void *) ctx, nil, nil, 0, &ctx->q);
+    if (AudioQueueNewOutput(&format, audio_queue_callback, ctx, NULL, NULL, 0, &ctx->q) != noErr)
+        goto failed;
 
 	//ctx->rcm.first = ctx->audio_buf[0];
 	//ctx->rcm.first  = ctx->audio_buf[NUM_AUDIO_BUF-1];
@@ -184,7 +184,7 @@ void audio_init(struct audio **ctx_out)
 	rcTraverse = ctx->rcm.rc;
     // Create buffers for the queue
     for (int32_t x = 0; x < NUM_AUDIO_BUF; x++) {
-        AudioQueueAllocateBuffer(ctx->q, BUFFER_SIZE, &ctx->audio_buf[x]);
+        if (AudioQueueAllocateBuffer(ctx->q, BUFFER_SIZE, &ctx->audio_buf[x]) != noErr) goto failed;
         ctx->audio_buf[x]->mAudioDataByteSize = FAKE_SIZE;
 		ctx->loc[x] = x;
 		ctx->audio_buf[x]->mUserData = (void *)(&ctx->loc[x]);
@@ -203,14 +203,20 @@ void audio_init(struct audio **ctx_out)
 	isStart = false;
 	isHeld = false;
 	ctx->fail_num = 0;
-	ctx->in_use = 0;
+	ctx->queued_frames = 0;
 	
 	ctx->silence_inqueue = ctx->silence_outqueue = 0;
 	char silence[SILENT_SIZE] = {0};
-	AudioQueueAllocateBuffer(ctx->q, SILENT_SIZE, &ctx->silence_buf);
+	if (AudioQueueAllocateBuffer(ctx->q, SILENT_SIZE, &ctx->silence_buf) != noErr) goto failed;
 	memcpy(ctx->silence_buf->mAudioData, &silence[0], SILENT_SIZE);
     ctx->silence_buf->mAudioDataByteSize = SILENT_SIZE;
 	ctx->silence_buf->mUserData = NULL;
+    *ctx_out = ctx;
+    return;
+
+failed:
+    if (ctx->q) AudioQueueDispose(ctx->q, true);
+    free(ctx);
 }
 
 void audio_destroy(struct audio **ctx_out)
@@ -261,7 +267,7 @@ void audio_clear(struct audio **ctx_out)
 		}*/
     }
 	isStart = false;
-	ctx->in_use = 0;
+	ctx->queued_frames = 0;
 	ctx->fail_num = 0;
 	ctx->silence_inqueue = ctx->silence_outqueue = 0;
 	os_unfair_lock_unlock(&ctx->clear_lock);
@@ -269,7 +275,7 @@ void audio_clear(struct audio **ctx_out)
 
 void audio_cb(const int16_t *pcm, uint32_t frames, void *opaque)
 {
-    if ( frames == 0 || opaque == NULL || isMuted || isHeld )
+    if ( !pcm || frames == 0 || opaque == NULL || isMuted || isHeld )
 		return;
 	
 	struct audio *ctx = (struct audio *) opaque;
@@ -290,9 +296,10 @@ void audio_cb(const int16_t *pcm, uint32_t frames, void *opaque)
     // an oversized chunk, and `frames * 4 > BUFFER_SIZE` would memcpy past the
     // buffer (heap overflow → crash/corruption). Clamp to what fits; playing a
     // truncated chunk is strictly better than overrunning the allocation.
-    uint32_t bytes = frames * 4;
-    if (bytes > BUFFER_SIZE) bytes = BUFFER_SIZE;
+    if (frames > BUFFER_SIZE / BYTES_PER_FRAME) frames = BUFFER_SIZE / BYTES_PER_FRAME;
+    uint32_t bytes = frames * BYTES_PER_FRAME;
     memcpy((*find_idle)->mAudioData, pcm, bytes);
+    ctx->queued_frames += frames;
     buffer_size_store(*find_idle, bytes);
 	
 	if(!isStart)
@@ -305,12 +312,9 @@ void audio_cb(const int16_t *pcm, uint32_t frames, void *opaque)
 	ctx->rcm.first = ctx->rcm.first->next;
 	//ctx->rcm.last_use = find_idle;
 	
-	ctx->in_use += frames;
-	//if (!isStart && (ctx->in_use > 1600))
-	if (ctx->in_use > 1000)
+	if (!isStart && ctx->queued_frames > 1000)
 	{
-		AudioQueueStart(ctx->q, NULL);
-		isStart = true;
+		isStart = AudioQueueStart(ctx->q, NULL) == noErr;
 	}
 }
 

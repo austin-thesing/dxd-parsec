@@ -1,24 +1,24 @@
-# <p align="center">![icon_transparent.png](OpenParsec/Assets.xcassets/IconTransparent.imageset/icon_transparent.png) ![OpenParsec](OpenParsec/Assets.xcassets/LogoShadow.imageset/logo_shadow.png)</p>
+# dxd-parsec
 
-OpenParsec is a simple, open-source Parsec client for iOS/iPadOS written in Swift using the SwiftUI framework and the Parsec SDK. This project is not affiliated with Parsec.
+Personal iPhone and iPad development fork of [NearFrame/OpenParsec](https://github.com/NearFrame/OpenParsec). The app uses SwiftUI and a third-party Parsec SDK. This project is unaffiliated with Parsec.
 
-## Downloads
-<p>
-<a href="https://stikstore.app/altdirect/?url=https://github.com/hugeBlack/OpenParsec/releases/download/nightly/altstore.json" target="_blank">
-   <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/AltSource_Blue.png" alt="Add AltSource" width="200">
-</a>
-<a href="https://github.com/hugeBlack/OpenParsec/releases/download/nightly/OpenParsec.ipa" target="_blank">
-   <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200">
-</a>
-</p>
+## Local device testing
 
-These are nightly builds from main. Tagged versions are on the [Releases](https://github.com/hugeBlack/OpenParsec/releases) page.
+1. Confirm your SDK access under the [mirrored SDK terms](https://github.com/MalfoyJW/parsec-sdk/blob/master/LICENSE.md), including the developer account requirement in section 3.
+2. Run `git submodule update --init --recursive` and open `OpenParsec.xcodeproj` with Xcode 27.3.
+3. Choose your development team under Signing & Capabilities and a unique bundle identifier if needed. The deployment target is iOS 15.
+4. Select your connected device and press Run. Check audio startup, mute and resume, background reconnect and controller input.
 
-The .ipa works with AltStore, SideStore, LiveContainer and TrollStore. LiveContainer does not check sources for new builds. For updates, tap install in the source and replace the existing app to get the newest build.
+This fork publishes source only. The SDK is a pinned submodule. Its license is separate from the GPL covering the app. Section 5 limits redistribution to components expressly identified for distribution. We have not confirmed that permission for this iOS framework. [Apple guideline 2.2](https://developer.apple.com/app-store/review/guidelines/#beta-testing) also expects TestFlight apps to be intended for public distribution.
 
-OpenParsec is built against iOS 14 and later.
+## Audio regression test
 
-OpenParsec will never support App Store distribution as it bundles the Parsec SDK, which can't be redistributed under App Store policies.
+Run on macOS with Xcode installed. This exercises allocation failures, playback startup, silence accounting, reset and oversized input using a mock queue.
+
+```sh
+mkdir -p build
+clang Tests/audio.c -framework AudioToolbox -o build/audio-test && build/audio-test
+```
 
 ## Touch Control
 Touch modes can be set in Settings or the stream menu. Touchpad moves the cursor like a laptop trackpad, Direct clicks where the finger lands.
@@ -59,9 +59,6 @@ Microphone passthrough isn't supported by the last public release of the Parsec 
 
 ## Lag / Low Bitrate Issue
 For sudden lag or a bitrate that hardly goes over 10 Mbps, run Steam Link's network test. Constant spikes in the graph mean a problem with Apple that the app can do little about, see [here](https://github.com/moonlight-stream/moonlight-ios/issues/627) for more discussion.
-
-## Building
-Clone with `--recursive` for the Parsec SDK submodule, open `OpenParsec.xcodeproj`, set a team and bundle identifier under Signing & Capabilities, and build. CI builds with Xcode 26.2.
 
 ## Contributing
 See [CONTRIBUTING](CONTRIBUTING.md).

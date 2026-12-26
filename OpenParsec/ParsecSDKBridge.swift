@@ -4,8 +4,8 @@ import UIKit
 import MetricKit
 import os
 
-let sdkLog = OSLog(subsystem: "com.aigch.OpenParsec", category: "sdk")
-let appLog = OSLog(subsystem: "com.aigch.OpenParsec", category: "app")
+let sdkLog = OSLog(subsystem: "com.designxdevelop.dxdparsec", category: "sdk")
+let appLog = OSLog(subsystem: "com.designxdevelop.dxdparsec", category: "app")
 
 final class DiagnosticReports: NSObject, MXMetricManagerSubscriber {
 	static let shared = DiagnosticReports()
@@ -142,7 +142,7 @@ class ParsecSDKBridge: ParsecService {
 
 	private var _parsec: OpaquePointer!
 	private var _audio: OpaquePointer!
-	private let _audioPtr: UnsafeRawPointer
+	private let _audioPtr: UnsafeRawPointer?
 
 	private var isVirtualShiftOn = false
 
@@ -198,7 +198,10 @@ class ParsecSDKBridge: ParsecService {
 
 		audio_init(&_audio)
 
-		self._audioPtr = UnsafeRawPointer(_audio)
+		self._audioPtr = _audio.map { UnsafeRawPointer($0) }
+		if _audioPtr == nil {
+			os_log("Audio queue initialization failed, continuing without playback", log: appLog, type: .error)
+		}
 
 		do {
 			let reservedCfg = ["ssHost": "kessel-ws.parsec.app"]

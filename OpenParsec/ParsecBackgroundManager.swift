@@ -50,7 +50,7 @@ class ParsecBackgroundManager {
 	var reconnectPending = false
 	static let reconnectShortcut = "reconnect"
 	var onShouldDisconnect: (() -> Void)?
-	static let reconnectActivity = "com.aigch.OpenParsec.reconnect"
+	static let reconnectActivity = "com.designxdevelop.dxdparsec.reconnect"
 	private var suggestion: NSUserActivity?
 
 	var isMarkedForReconnect: Bool {
